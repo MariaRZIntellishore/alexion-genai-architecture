@@ -1,0 +1,2447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compliance pipeline — solution architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafaf7;
+    --surface: #ffffff;
+    --text: #1a1a1a;
+    --muted: #6b6b6b;
+    --border: #e8e5dd;
+    --border-strong: #d4d0c4;
+    --accent: #1e40af;
+    --accent-soft: #eef2ff;
+    --warning-bg: #fef9c3;
+    --warning-border: #d4a72c;
+    --warning-text: #6b5400;
+    --reject-bg: #fef2f2;
+    --reject-border: #dc2626;
+    --reject-text: #991b1b;
+    --approve-bg: #f0fdf4;
+    --approve-border: #16a34a;
+    --approve-text: #15803d;
+    --greyed: 0.42;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+  body {
+    font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    font-size: 15px;
+    padding: 3rem 2rem 4rem;
+    max-width: 1320px;
+    margin: 0 auto;
+  }
+
+  code, .mono { font-family: 'IBM Plex Mono', monospace; font-size: 0.88em; }
+
+  header { margin-bottom: 2.5rem; padding-bottom: 1.75rem; border-bottom: 1px solid var(--border); }
+
+  .eyebrow {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    margin-bottom: 0.6rem;
+  }
+
+  h1 { font-size: 1.65rem; font-weight: 500; letter-spacing: -0.015em; margin-bottom: 0.6rem; }
+
+  .subtitle { color: var(--muted); font-size: 0.95rem; max-width: 70ch; }
+
+  .hint { margin-top: 1rem; font-size: 0.82rem; color: var(--muted); font-style: italic; }
+
+  /* Pipeline */
+  .pipeline {
+    display: flex;
+    align-items: stretch;
+    gap: 0.4rem;
+    margin-bottom: 1.5rem;
+    flex-wrap: nowrap;
+  }
+
+  .component {
+    flex: 1;
+    min-width: 0;
+    padding: 1.1rem 1rem 1.15rem;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.12s ease;
+    position: relative;
+    text-align: left;
+    font-family: inherit;
+  }
+
+  .component:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .component.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+
+  .component-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+  }
+
+  .component-icon {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: color 0.12s ease;
+  }
+
+  .component.active .component-icon,
+  .component:hover .component-icon { color: var(--accent); }
+
+  .num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    margin-left: auto;
+  }
+
+  .component.active .num { color: var(--accent); font-weight: 500; }
+
+  .component h2 { font-size: 0.98rem; font-weight: 600; margin-bottom: 0.3rem; letter-spacing: -0.005em; }
+
+  .component .desc { font-size: 0.83rem; color: var(--muted); line-height: 1.4; }
+
+  .component.greyed { opacity: var(--greyed); }
+  .component.greyed:hover { opacity: 0.7; }
+
+  /* Timeline banner below the pipeline.
+     Mirrors the pipeline's flex structure (5 slots + 4 arrow-width spacers)
+     so the yellow pills line up exactly under columns 3 and 4. */
+  .timeline-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: -0.4rem 0 1.75rem;
+    padding: 0.75rem 0 0.4rem;
+    border-top: 1px dashed var(--border-strong);
+    flex-wrap: nowrap;
+  }
+  .timeline-banner .tb-slot {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .timeline-banner .tb-arrow-spacer {
+    visibility: hidden;
+    flex-shrink: 0;
+  }
+
+  /* Small timeline note — minor visual marker, sits inside a banner slot */
+  .timeline-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.28rem 0.6rem;
+    background: #fef9e7;
+    border: 1px solid #f5e8a8;
+    border-radius: 3px;
+    font-size: 0.7rem;
+    line-height: 1.25;
+    color: #8a6d00;
+  }
+  .timeline-note .tn-week {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.6rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #6b5500;
+    flex-shrink: 0;
+  }
+  .timeline-note .tn-label {
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+
+  .badge {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem;
+    padding: 0.1rem 0.45rem;
+    background: var(--text);
+    color: var(--bg);
+    border-radius: 2px;
+    margin-top: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--border-strong);
+    font-size: 1.2rem;
+    flex: 0 0 1.2rem;
+    user-select: none;
+  }
+
+  /* Detail panel */
+  .panel {
+    display: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0;
+    margin-top: 0.5rem;
+    animation: fadein 0.18s ease;
+    overflow: hidden;
+  }
+
+  .panel.active { display: block; }
+
+  @keyframes fadein { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 1.5rem 2rem 0.75rem;
+  }
+
+  .panel-header h3 { font-size: 1.2rem; font-weight: 500; letter-spacing: -0.015em; }
+
+  .panel-num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.78rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 0;
+    padding: 0 2rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tab {
+    padding: 0.65rem 1.1rem;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.9rem;
+    color: var(--muted);
+    letter-spacing: 0.01em;
+    margin-bottom: -1px;
+    transition: color 0.12s, border-color 0.12s;
+  }
+
+  .tab:hover { color: var(--text); }
+
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    font-weight: 500;
+  }
+
+  .panel-body { padding: 1.5rem 2rem 1.75rem; }
+
+  .tab-content { display: none; }
+  .tab-content.active { display: block; animation: fadein 0.15s ease; }
+
+  .panel section { margin-bottom: 1.3rem; }
+  .panel section:last-of-type { margin-bottom: 0; }
+
+  .panel h4 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 0.55rem;
+  }
+
+  .panel p { margin-bottom: 0.5rem; }
+  .panel p:last-child { margin-bottom: 0; }
+
+  .panel ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+  .panel li { margin-bottom: 0.35rem; }
+
+  .panel .footer {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px dashed var(--border);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+
+  /* Inner architecture views (component 3) */
+  .inner-pipeline {
+    background: #f7f5ee;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 1rem 1.1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin: 0.5rem 0 0.3rem;
+  }
+
+  .inner-box {
+    background: var(--surface);
+    padding: 0.5rem 0.85rem;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+    font-size: 0.85rem;
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .inner-arrow { color: var(--muted); font-size: 1rem; flex: 0 0 1rem; text-align: center; }
+
+  .agent-arch {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.6rem;
+    margin: 0.5rem 0 0.3rem;
+  }
+
+  .agent-block { background: #f7f5ee; border: 1px solid var(--border); border-radius: 3px; padding: 1rem; }
+  .agent-block h5 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 0.4rem;
+  }
+  .agent-block p { font-size: 0.85rem; line-height: 1.45; color: var(--text); }
+
+  /* Open-question pill */
+  .oq {
+    display: inline-block;
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
+    color: var(--warning-text);
+    padding: 0.05rem 0.4rem;
+    border-radius: 2px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    margin-right: 0.2rem;
+    white-space: nowrap;
+  }
+
+  .oq-banner {
+    background: var(--warning-bg);
+    border-left: 3px solid var(--warning-border);
+    padding: 0.6rem 0.85rem;
+    margin-top: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--warning-text);
+    border-radius: 0 3px 3px 0;
+  }
+
+  /* I/O table */
+  .io-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
+  }
+
+  .io-table th, .io-table td {
+    text-align: left;
+    padding: 0.45rem 0.7rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .io-table th {
+    background: #f7f5ee;
+    font-weight: 500;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-family: 'IBM Plex Mono', monospace;
+    width: 110px;
+  }
+
+  /* Example tab — data tables */
+  .ex-context {
+    background: #f7f5ee;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0.75rem 1rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 1rem;
+  }
+  .ex-context strong { color: var(--text); font-family: 'IBM Plex Mono', monospace; }
+
+  .ex-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.4rem 0 0.8rem;
+    font-size: 0.88rem;
+  }
+  .ex-table th, .ex-table td {
+    text-align: left;
+    padding: 0.5rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .ex-table th {
+    background: #f7f5ee;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .ex-table tr:last-child td { border-bottom: none; }
+  .ex-table .chunk-id { font-family: 'IBM Plex Mono', monospace; font-weight: 500; }
+
+  /* Label badges */
+  .label {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: 2px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+  }
+  .label.reject { background: var(--reject-bg); border: 1px solid var(--reject-border); color: var(--reject-text); }
+  .label.approve { background: var(--approve-bg); border: 1px solid var(--approve-border); color: var(--approve-text); }
+
+  /* Taxonomy / classification rules tab */
+  .taxonomy-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin: 0.5rem 0 1rem;
+  }
+  .tax-rule {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+    padding: 0.65rem 0.8rem;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--reject-border);
+    border-radius: 0 3px 3px 0;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .tax-rule:hover { background: var(--reject-bg); }
+  .tax-rule-num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--reject-border);
+    flex-shrink: 0;
+    background: var(--reject-bg);
+    border: 1px solid var(--reject-border);
+    border-radius: 2px;
+    padding: 0.05rem 0.35rem;
+    margin-top: 1px;
+  }
+  .tax-rule-body { flex: 1; min-width: 0; }
+  .tax-rule-label {
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--text);
+    margin-bottom: 0.15rem;
+    line-height: 1.35;
+  }
+  .tax-rule-trigger {
+    font-size: 0.78rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .tax-hcp-note {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    background: var(--approve-bg);
+    border: 1px solid var(--approve-border);
+    border-radius: 3px;
+    padding: 0.65rem 0.9rem;
+    margin-top: 0.75rem;
+    font-size: 0.88rem;
+  }
+  .tax-hcp-note .tax-ok {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--approve-text);
+    background: var(--surface);
+    border: 1px solid var(--approve-border);
+    border-radius: 2px;
+    padding: 0.05rem 0.35rem;
+    flex-shrink: 0;
+  }
+  .tax-hcp-note span { color: var(--approve-text); font-weight: 500; }
+  .tax-source-note {
+    margin-top: 0.5rem;
+    padding: 0.55rem 0.8rem;
+    background: #f7f5ee;
+    border: 1px dashed var(--border-strong);
+    border-radius: 3px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  @media (max-width: 900px) {
+    .taxonomy-grid { grid-template-columns: 1fr; }
+  }
+  .cat-pill {
+    display: inline-block;
+    padding: 0.05rem 0.35rem;
+    margin-left: 0.2rem;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+
+  .verdict-card {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    border-radius: 3px;
+    padding: 1rem 1.2rem;
+    margin: 0.75rem 0;
+  }
+  .verdict-card .vk {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 0.25rem;
+  }
+  .verdict-card .vv { font-weight: 500; font-size: 1rem; }
+  .shareable-quote {
+    font-style: italic;
+    padding: 0.8rem 1.2rem;
+    background: #f7f5ee;
+    border-left: 3px solid var(--accent);
+    margin: 0.5rem 0;
+    border-radius: 0 3px 3px 0;
+  }
+
+  /* Reviewer UI mock (panel 4 example) */
+  .reviewer-mock {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    overflow: hidden;
+    margin: 0.5rem 0 1rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+
+  .mock-toolbar {
+    background: #f7f5ee;
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.85rem;
+  }
+  .mock-toolbar .mock-title { font-weight: 500; }
+  .mock-toolbar .mock-meta { color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.78rem; }
+
+  .mock-chunk {
+    padding: 0.9rem 1.1rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+  }
+  .mock-chunk:last-of-type { border-bottom: none; }
+  .mock-chunk.current { background: #fffbeb; border-left: 3px solid var(--warning-border); padding-left: calc(1.1rem - 3px); }
+
+  .chunk-marker {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    color: var(--muted);
+    flex-shrink: 0;
+    padding-top: 0.15rem;
+  }
+  .mock-chunk.current .chunk-marker { color: var(--warning-text); font-weight: 500; }
+
+  .chunk-body { flex: 1; min-width: 0; }
+  .chunk-text { font-size: 0.92rem; margin-bottom: 0.4rem; }
+  .chunk-meta { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; font-size: 0.78rem; color: var(--muted); }
+  .chunk-rationale { margin-top: 0.5rem; font-size: 0.82rem; color: var(--muted); font-style: italic; }
+
+  .mock-actions {
+    display: flex;
+    gap: 0.35rem;
+    margin-top: 0.6rem;
+  }
+  .mock-key {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 0.25rem 0.55rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--text);
+    box-shadow: 0 1px 0 var(--border-strong);
+  }
+  .mock-key.disabled { opacity: 0.45; }
+
+  .mock-footer {
+    padding: 0.75rem 1rem;
+    background: #f7f5ee;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  /* Data model section (page-level, between pipeline and legend) */
+  .dm-section {
+    margin-top: 2.5rem;
+    padding-top: 1.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .dm-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    background: none;
+    border: none;
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0;
+    margin-bottom: 1.25rem;
+    transition: color 0.12s;
+  }
+  .dm-toggle:hover { color: var(--text); }
+  .dm-toggle .dm-toggle-icon {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8rem;
+    background: #f0ede4;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 0.15rem 0.45rem;
+    transition: background 0.12s;
+  }
+  .dm-toggle.open { color: var(--text); }
+  .dm-toggle.open .dm-toggle-icon { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .dm-body {
+    display: none;
+    animation: fadein 0.18s ease;
+  }
+  .dm-body.open { display: block; }
+  .dm-tabs {
+    display: flex;
+    gap: 0;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 1.5rem;
+  }
+  .dm-tab {
+    padding: 0.55rem 1rem;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.88rem;
+    color: var(--muted);
+    margin-bottom: -1px;
+    transition: color 0.12s, border-color 0.12s;
+  }
+  .dm-tab:hover { color: var(--text); }
+  .dm-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 500; }
+  .dm-tab-content { display: none; }
+  .dm-tab-content.active { display: block; animation: fadein 0.15s ease; }
+
+  /* ERD layout */
+  .erd-layout {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+  }
+  .erd-table {
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 0.12s, box-shadow 0.12s;
+  }
+  .erd-table:hover { border-color: var(--accent); }
+  .erd-table.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft), inset 0 0 0 1px var(--accent);
+  }
+  .erd-table-head {
+    background: #f0ede4;
+    padding: 0.55rem 0.75rem;
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .erd-table.active .erd-table-head { background: var(--accent-soft); }
+  .erd-table-name {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--text);
+  }
+  .erd-table.active .erd-table-name { color: var(--accent); }
+  .erd-table-desc {
+    font-size: 0.73rem;
+    color: var(--muted);
+    margin-left: auto;
+  }
+  .erd-col {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.8rem;
+    border-bottom: 1px solid var(--border);
+    transition: background 0.08s;
+  }
+  .erd-col:last-child { border-bottom: none; }
+  .erd-col:hover { background: #f7f5ee; }
+  .erd-col-name {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.76rem;
+    color: var(--text);
+    flex-shrink: 0;
+  }
+  .erd-col-name.pk { color: var(--accent); }
+  .erd-col-name.fk { color: #7c3aed; }
+  .erd-col-type {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.69rem;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .erd-col-note {
+    font-size: 0.73rem;
+    color: var(--muted);
+    margin-left: auto;
+    text-align: right;
+    line-height: 1.35;
+  }
+  .erd-key-badge {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.6rem;
+    padding: 0.05rem 0.3rem;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+  .erd-key-badge.pk { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
+  .erd-key-badge.fk { background: #f5f3ff; color: #7c3aed; border: 1px solid #c4b5fd; }
+  .erd-key-badge.ao { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; font-size: 0.58rem; }
+
+  /* ERD section dividers (within a single table card) */
+  .erd-col-divider {
+    padding: 0.35rem 0.75rem;
+    background: #faf9f4;
+    border-bottom: 1px solid var(--border);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.68rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  /* Detail pane below ERD */
+  .erd-detail {
+    margin-top: 1rem;
+    background: #f7f5ee;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1rem 1.2rem;
+    display: none;
+    animation: fadein 0.15s ease;
+  }
+  .erd-detail.active { display: block; }
+  .erd-detail-title {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    margin-bottom: 0.45rem;
+  }
+  .erd-detail-body { font-size: 0.88rem; line-height: 1.55; color: var(--text); }
+  .erd-detail-body p { margin-bottom: 0.4rem; }
+  .erd-detail-body p:last-child { margin-bottom: 0; }
+  .erd-relations {
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px dashed var(--border-strong);
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    font-size: 0.78rem;
+  }
+  .erd-rel-pill {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+    padding: 0.1rem 0.5rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+  .erd-rel-pill span { color: #7c3aed; }
+
+  /* Flow tab */
+  .flow-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    margin-bottom: 1.25rem;
+  }
+  .flow-table th {
+    background: #f0ede4;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0.45rem 0.7rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .flow-table td {
+    padding: 0.4rem 0.7rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .flow-table tr:last-child td { border-bottom: none; }
+  .flow-table .field { font-family: 'IBM Plex Mono', monospace; font-size: 0.76rem; color: var(--muted); }
+  .flow-table .val { font-size: 0.83rem; }
+  .flow-table .val code { font-size: 0.8rem; }
+  .flow-step {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+  .flow-step-num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    background: var(--text);
+    color: var(--bg);
+    border-radius: 2px;
+    padding: 0.1rem 0.4rem;
+    flex-shrink: 0;
+  }
+  .flow-step-label { font-size: 0.88rem; font-weight: 500; }
+  .flow-step-desc { font-size: 0.82rem; color: var(--muted); margin-left: 2.1rem; margin-bottom: 0.5rem; }
+  .dm-note {
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px dashed var(--border);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.73rem;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+  @media (max-width: 980px) {
+    .erd-layout { grid-template-columns: 1fr; }
+  }
+
+  /* Legend */
+  .legend {
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.83rem;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .legend code { background: var(--accent-soft); color: var(--accent); padding: 0.05rem 0.3rem; border-radius: 2px; }
+
+
+  /* Phase toggle (Panel 4 Example tab) */
+  .phase-toggle {
+    display: inline-flex;
+    background: #f0ede4;
+    border-radius: 100px;
+    padding: 0.2rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--border);
+  }
+  .phase-pill {
+    background: transparent;
+    border: none;
+    padding: 0.35rem 0.95rem;
+    border-radius: 100px;
+    font-family: inherit;
+    font-size: 0.82rem;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .phase-pill:hover { color: var(--text); }
+  .phase-pill.active {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+  .phase-pill .phase-sub {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-left: 0.3rem;
+  }
+
+  .phase-view { display: none; }
+  .phase-view.active { display: block; animation: fadein 0.15s ease; }
+
+  /* Phase 2 mock — single insight card view */
+  .phase2-body { padding: 1.2rem 1.3rem 0.5rem; }
+  .phase2-section { margin-bottom: 1.1rem; }
+  .phase2-section h4 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 0.45rem;
+  }
+  .big-verdict {
+    display: inline-block;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 500;
+    font-size: 0.92rem;
+    padding: 0.35rem 0.8rem;
+    border-radius: 3px;
+    letter-spacing: 0.02em;
+  }
+  .phase2-rationale {
+    font-size: 0.92rem;
+    line-height: 1.55;
+    color: var(--text);
+  }
+  .phase2-shareable {
+    font-style: italic;
+    padding: 0.8rem 1.1rem;
+    background: #f7f5ee;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 3px 3px 0;
+    font-size: 0.92rem;
+  }
+  .chunk-expand {
+    background: #f7f5ee;
+    border: 1px dashed var(--border-strong);
+    border-radius: 3px;
+    padding: 0.6rem 0.9rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 1rem 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .chunk-expand:hover { background: #ebe7da; color: var(--text); }
+  .chunk-expand .expand-icon {
+    font-family: 'IBM Plex Mono', monospace;
+    color: var(--text);
+  }
+  .chunk-expand .expand-detail {
+    margin-left: auto;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .phase2-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .mock-key.primary {
+    background: var(--accent);
+    color: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 1px 0 #143075;
+    padding: 0.4rem 1rem;
+    font-weight: 500;
+  }
+
+  /* WIP badge — amber, parallels existing .badge but for draft sections */
+  .wip-badge {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.65rem;
+    padding: 0.1rem 0.5rem;
+    background: var(--warning-bg);
+    color: var(--warning-text);
+    border: 1px solid var(--warning-border);
+    border-radius: 2px;
+    margin-left: 0.55rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    vertical-align: middle;
+    font-weight: 500;
+  }
+
+  /* Inline sub-header that hosts a badge */
+  .section-subhead {
+    display: flex;
+    align-items: center;
+    margin-bottom: 0.55rem;
+  }
+  .section-subhead h4 { margin-bottom: 0; }
+
+  /* Validation node — subordinate "under the hood" stage in the inner pipeline */
+  .inner-box.subordinate {
+    background: #faf9f4;
+    border: 1px dashed var(--border-strong);
+    flex: 0 1 auto;
+    padding: 0.4rem 0.85rem;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-style: italic;
+  }
+  .inner-box.subordinate strong {
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  /* Design principle callout */
+  .design-principle {
+    background: var(--accent-soft);
+    border-left: 3px solid var(--accent);
+    padding: 0.8rem 1rem;
+    margin: 0.5rem 0 1rem;
+    border-radius: 0 3px 3px 0;
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+  .design-principle .dp-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 0.3rem;
+    font-weight: 500;
+  }
+
+  /* Agent architecture SVG container */
+  .agent-svg-container {
+    background: #f7f5ee;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1.1rem 1rem 0.9rem;
+    margin: 0.4rem 0 0.6rem;
+  }
+  .agent-svg-container svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 880px;
+    margin: 0 auto;
+  }
+
+  /* Confidence note under SVG — visually marks TBD status */
+  .confidence-note {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text);
+    margin: 0.6rem 0 1rem;
+    padding: 0.6rem 0.85rem;
+    background: #faf9f4;
+    border: 1px solid var(--border);
+    border-left: 2px solid var(--border-strong);
+    border-radius: 0 3px 3px 0;
+  }
+
+  /* Prose blocks below the SVG — one stacked block per Skill / Tool / Few-shot */
+  .agent-block-prose { margin-top: 0.8rem; }
+  .agent-block-prose > div {
+    margin-bottom: 0.85rem;
+    padding: 0.9rem 1.05rem;
+    background: #f7f5ee;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+  }
+  .agent-block-prose > div:last-child { margin-bottom: 0; }
+  .agent-block-prose h5 {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 0.55rem;
+  }
+  .agent-block-prose p {
+    font-size: 0.88rem;
+    line-height: 1.55;
+    margin-bottom: 0.55rem;
+  }
+  .agent-block-prose p:last-child { margin-bottom: 0; }
+  .agent-block-prose ul {
+    font-size: 0.88rem;
+    line-height: 1.55;
+    padding-left: 1.3rem;
+    margin: 0.45rem 0 0.5rem;
+  }
+  .agent-block-prose li { margin-bottom: 0.3rem; }
+  .agent-block-prose code {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 0.05rem 0.3rem;
+    border-radius: 2px;
+    font-size: 0.84em;
+    font-family: 'IBM Plex Mono', monospace;
+  }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .pipeline { flex-direction: column; }
+    .arrow { transform: rotate(90deg); margin: 0.3rem 0; }
+    .agent-arch { grid-template-columns: 1fr; }
+    .inner-pipeline { flex-direction: column; }
+    .inner-arrow { transform: rotate(90deg); }
+    body { padding: 2rem 1.25rem 3rem; }
+  }
+
+  @media (max-width: 600px) {
+    h1 { font-size: 1.35rem; }
+    .panel-body, .panel-header, .tabs { padding-left: 1.25rem; padding-right: 1.25rem; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="eyebrow">Alexion · Compliance pipeline · MVP</div>
+  <h1>Solution architecture</h1>
+  <p class="subtitle">The end-to-end pipeline that classifies medical insights for compliance and surfaces them to reviewers. Components in scope for the MVP plus one downstream component planned for the next phase.</p>
+  <p class="hint">Click any component to expand. Each panel has two views — <strong>Architecture</strong> (how it works) and <strong>Example</strong> (what it produces for insight MI-10482).</p>
+</header>
+
+<!-- Main pipeline -->
+<section class="pipeline" id="pipeline">
+
+  <button class="component" data-id="1" type="button">
+    <div class="component-head">
+      <!-- Database / stacked records icon -->
+      <svg class="component-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="5" rx="8" ry="2.5"/>
+        <path d="M4 5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5V5"/>
+        <path d="M4 11v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6"/>
+      </svg>
+      <span class="num">01</span>
+    </div>
+    <h2>Insights Table</h2>
+    <p class="desc">Ingested from Veeva CRM into Snowflake</p>
+  </button>
+
+  <span class="arrow">→</span>
+
+  <button class="component" data-id="2" type="button">
+    <div class="component-head">
+      <!-- Text-split icon: rows with cut lines -->
+      <svg class="component-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="3" y1="6" x2="21" y2="6"/>
+        <line x1="3" y1="10" x2="11" y2="10"/>
+        <line x1="13" y1="10" x2="21" y2="10"/>
+        <line x1="3" y1="14" x2="14" y2="14"/>
+        <line x1="16" y1="14" x2="21" y2="14"/>
+        <line x1="3" y1="18" x2="21" y2="18"/>
+        <line x1="12" y1="4" x2="12" y2="8" stroke-dasharray="1 1.5"/>
+        <line x1="12.5" y1="12" x2="12.5" y2="16" stroke-dasharray="1 1.5"/>
+      </svg>
+      <span class="num">02</span>
+    </div>
+    <h2>Chunking</h2>
+    <p class="desc">Sentence-by-sentence split into chunks</p>
+  </button>
+
+  <span class="arrow">→</span>
+
+  <button class="component" data-id="3" type="button">
+    <div class="component-head">
+      <!-- Reasoning / connected nodes -->
+      <svg class="component-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="6" cy="6" r="2"/>
+        <circle cx="18" cy="6" r="2"/>
+        <circle cx="12" cy="12" r="2.5"/>
+        <circle cx="6" cy="18" r="2"/>
+        <circle cx="18" cy="18" r="2"/>
+        <line x1="7.5" y1="7.5" x2="10.5" y2="10.5"/>
+        <line x1="16.5" y1="7.5" x2="13.5" y2="10.5"/>
+        <line x1="7.5" y1="16.5" x2="10.5" y2="13.5"/>
+        <line x1="16.5" y1="16.5" x2="13.5" y2="13.5"/>
+      </svg>
+      <span class="num">03</span>
+    </div>
+    <h2>AI Reviewer</h2>
+    <p class="desc">Classify chunks · aggregate to insight verdict</p>
+  </button>
+
+  <span class="arrow">→</span>
+
+  <button class="component" data-id="4" type="button">
+    <div class="component-head">
+      <!-- Person + checkmark / human review -->
+      <svg class="component-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="9" cy="7" r="3"/>
+        <path d="M3 21v-1c0-3.3 2.7-6 6-6s6 2.7 6 6v1"/>
+        <polyline points="15 12 17 14 21 10"/>
+      </svg>
+      <span class="num">04</span>
+    </div>
+    <h2>Review App</h2>
+    <p class="desc">Human-in-the-loop confirmation &amp; correction</p>
+  </button>
+
+  <span class="arrow">→</span>
+
+  <button class="component greyed" data-id="5" type="button">
+    <div class="component-head">
+      <!-- Outbound arrow / share to external -->
+      <svg class="component-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="12" height="18" rx="1.5"/>
+        <line x1="15" y1="12" x2="22" y2="12"/>
+        <polyline points="19 9 22 12 19 15"/>
+      </svg>
+      <span class="num">05</span>
+    </div>
+    <h2>C360 Write-back</h2>
+    <p class="desc">Share approved content with Commercial</p>
+    <span class="badge">Next phase</span>
+  </button>
+
+</section>
+
+<!-- Project timeline banner — mirrors pipeline flex structure so pills align under columns 3 and 4 -->
+<div class="timeline-banner" aria-label="Project timeline notes">
+  <span class="tb-slot"></span>
+  <span class="arrow tb-arrow-spacer" aria-hidden="true">→</span>
+  <span class="tb-slot"></span>
+  <span class="arrow tb-arrow-spacer" aria-hidden="true">→</span>
+  <span class="tb-slot">
+    <span class="timeline-note">
+      <span class="tn-week">Week 1-2</span>
+      <span class="tn-label">Design Decisions</span>
+    </span>
+  </span>
+  <span class="arrow tb-arrow-spacer" aria-hidden="true">→</span>
+  <span class="tb-slot">
+    <span class="timeline-note">
+      <span class="tn-week">Week 3-4</span>
+      <span class="tn-label">UAT Day (HITL)</span>
+    </span>
+  </span>
+  <span class="arrow tb-arrow-spacer" aria-hidden="true">→</span>
+  <span class="tb-slot"></span>
+</div>
+
+<!-- Detail panels -->
+<div id="panels">
+
+<!-- ====================== PANEL 1 ====================== -->
+<div class="panel" id="panel-1">
+  <div class="panel-header">
+    <h3>Insights Table</h3>
+    <span class="panel-num">01 · Source data</span>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-tab="arch-1" type="button">Architecture</button>
+    <button class="tab" data-tab="ex-1" type="button">Example</button>
+  </div>
+  <div class="panel-body">
+
+    <div class="tab-content active" id="arch-1">
+      <section>
+        <h4>What it does</h4>
+        <p>Holds the medical insights captured by MSLs that need compliance review. This is the entry point of the pipeline.</p>
+      </section>
+      <section>
+        <h4>How it works</h4>
+        <p>Insights are ingested from Veeva CRM into a Snowflake table on a batch cadence. Each row carries the insight text plus metadata (MSL, HCP, capture date). Upstream filtering ensures only relevant medical insights enter the pipeline — ad-board content and other non-applicable source types are excluded before they reach this layer.</p>
+      </section>
+      <section>
+        <h4>Inputs and outputs</h4>
+        <table class="io-table">
+          <tr><th>Input</th><td>Veeva CRM records (filtered upstream)</td></tr>
+          <tr><th>Output</th><td>Rows in the <code>medical_insights</code> Snowflake table, ready for chunking</td></tr>
+        </table>
+      </section>
+      <section>
+        <h4>Where it lives</h4>
+        <p>Snowflake. Curated <code>medical_insights</code> table with stream-based change capture for downstream triggering.</p>
+      </section>
+      <section>
+        <h4>Open questions</h4>
+        <p>None at MVP level — source filtering rules are settled upstream.</p>
+      </section>
+      <div class="footer">See: Setup · Appendix C (data-model schemas)</div>
+    </div>
+
+    <div class="tab-content" id="ex-1">
+      <div class="ex-context">Running example: insight <strong>MI-10482</strong> — Dr. Elena Rossi / MSL James Rivera.</div>
+      <section>
+        <h4>The row in <code>medical_insights</code></h4>
+        <table class="ex-table">
+          <tr><th>insight_id</th><td><code>MI-10482</code></td></tr>
+          <tr><th>msl</th><td>James Rivera</td></tr>
+          <tr><th>hcp</th><td>Dr. Elena Rossi</td></tr>
+          <tr><th>captured_at</th><td>2026-04-12</td></tr>
+          <tr><th>raw_text</th><td>"Dr. Rossi confirmed she has begun evaluating Alerionex in adult severe allergic rhinitis patients with recurring symptom burden after standard treatment escalation. She asked whether there is practical experience in younger patients who present similarly, and whether onset of benefit is typically visible within the first month. She also reported one patient with dizziness and rash after the second administration and requested guidance on whether medical safety follow-up is recommended. Dr. Rossi requested approved materials she can share with her care team before the next review meeting."</td></tr>
+        </table>
+      </section>
+      <p style="font-size:0.88rem;color:var(--muted)">This row is the input to chunking. No processing has happened yet.</p>
+    </div>
+
+  </div>
+</div>
+
+<!-- ====================== PANEL 2 ====================== -->
+<div class="panel" id="panel-2">
+  <div class="panel-header">
+    <h3>Chunking</h3>
+    <span class="panel-num">02 · Preprocessing</span>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-tab="arch-2" type="button">Architecture</button>
+    <button class="tab" data-tab="ex-2" type="button">Example</button>
+  </div>
+  <div class="panel-body">
+
+    <div class="tab-content active" id="arch-2">
+      <section>
+        <h4>What it does</h4>
+        <p>Splits each insight into its individual sentences. Each sentence becomes one "chunk" — the unit the AI reasons about and the reviewer confirms.</p>
+      </section>
+      <section>
+        <h4>How it works</h4>
+        <p>A sentence splitter runs against each insight. The output is N rows in the <code>chunks</code> table (typically 3–5 chunks per insight), each with a foreign key back to the source insight and a position number preserving original order.</p>
+      </section>
+      <section>
+        <h4>Inputs and outputs</h4>
+        <table class="io-table">
+          <tr><th>Input</th><td>One row from <code>medical_insights</code></td></tr>
+          <tr><th>Output</th><td>N rows in <code>chunks</code> table (1 row per sentence)</td></tr>
+        </table>
+      </section>
+      <section>
+        <h4>Where it lives</h4>
+        <p>Snowflake — Snowpark stored procedure or UDF.</p>
+      </section>
+      <section>
+        <h4>Open questions</h4>
+        <p>Technical: chunker implementation (library choice, sentence-boundary edge cases). Detail to settle with the SA; doesn't affect the architectural shape.</p>
+      </section>
+      <div class="footer">See: Setup · Q1 (Annotation granularity)</div>
+    </div>
+
+    <div class="tab-content" id="ex-2">
+      <div class="ex-context">Running example: <strong>MI-10482</strong> splits into 4 chunks.</div>
+      <section>
+        <h4>Rows in <code>chunks</code></h4>
+        <table class="ex-table">
+          <tr><th>Chunk</th><th>Position</th><th>Sentence</th></tr>
+          <tr><td class="chunk-id">C1</td><td>1</td><td>Dr. Rossi confirmed she has begun evaluating Alerionex in adult severe allergic rhinitis patients with recurring symptom burden after standard treatment escalation.</td></tr>
+          <tr><td class="chunk-id">C2</td><td>2</td><td>She asked whether there is practical experience in younger patients who present similarly, and whether onset of benefit is typically visible within the first month.</td></tr>
+          <tr><td class="chunk-id">C3</td><td>3</td><td>She also reported one patient with dizziness and rash after the second administration and requested guidance on whether medical safety follow-up is recommended.</td></tr>
+          <tr><td class="chunk-id">C4</td><td>4</td><td>Dr. Rossi requested approved materials she can share with her care team before the next review meeting.</td></tr>
+        </table>
+      </section>
+      <p style="font-size:0.88rem;color:var(--muted)">All four chunks share the same <code>insight_id = MI-10482</code>. Position preserves original sentence order for downstream reconstruction.</p>
+    </div>
+
+  </div>
+</div>
+
+<!-- ====================== PANEL 3 ====================== -->
+<div class="panel" id="panel-3">
+  <div class="panel-header">
+    <h3>AI Reviewer</h3>
+    <span class="panel-num">03 · Core reasoning</span>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-tab="arch-3" type="button">Architecture</button>
+    <button class="tab" data-tab="rules-3" type="button">Classification rules</button>
+    <button class="tab" data-tab="ex-3" type="button">Example</button>
+  </div>
+  <div class="panel-body">
+
+    <div class="tab-content active" id="arch-3">
+      <section>
+        <h4>What it does</h4>
+        <p>For each insight, classifies every chunk against the compliance taxonomy (REJECT with category codes, or APPROVE — each with a confidence score), then aggregates the chunk-level decisions into an insight-level verdict and a shareable version of the insight text.</p>
+      </section>
+
+      <section>
+        <h4>Data flow inside</h4>
+        <div class="inner-pipeline">
+          <div class="inner-box"><strong>Chunk classifier</strong><br><span style="font-size:0.78rem;color:var(--muted)">LLM call · per-chunk label + categories + rationale</span></div>
+          <span class="inner-arrow">→</span>
+          <div class="inner-box subordinate"><strong>⟨ validation ⟩</strong><br><span style="font-size:0.72rem">schema &amp; consistency checks</span></div>
+          <span class="inner-arrow">→</span>
+          <div class="inner-box"><strong>Aggregator</strong><br><span style="font-size:0.78rem;color:var(--muted)">Deterministic rule · insight verdict + shareable version</span></div>
+        </div>
+        <p style="font-size:0.88rem;color:var(--muted);margin-top:0.6rem">The classifier is a single LLM call (Cortex <code>COMPLETE</code> or Bedrock); the aggregator is plain SQL / Snowpark logic. Between them, a lightweight <em>validation</em> step catches schema violations, hallucinated category codes, and label/category contradictions (e.g., <code>REJECT</code> with empty categories) before aggregation — technical step, runs every call. The classifier/aggregator split matters because the aggregator is deterministic: the same chunk labels always produce the same insight verdict, and reviewer corrections to chunks flow through automatically.</p>
+      </section>
+
+      <section>
+        <div class="design-principle">
+          <div class="dp-label">Design principle</div>
+          The agent is tuned for <strong>false-positive tolerance over false-negative tolerance</strong>. Missing an adverse event or off-label inquiry costs more than over-flagging a benign sentence; prompts, confidence thresholds, and reviewer routing are all calibrated against this asymmetry.
+        </div>
+
+        <div class="section-subhead">
+          <h4>Agent architecture</h4>
+          <span class="wip-badge">WIP</span>
+        </div>
+
+        <div class="agent-svg-container">
+          <svg viewBox="0 0 880 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Agent architecture: three inputs (Skills, Tools, Few-shot library) feed the AI Reviewer LLM call, which emits a chunk classification">
+            <defs>
+              <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#6b6b6b"/>
+              </marker>
+            </defs>
+
+            <!-- Skills -->
+            <g>
+              <rect x="40" y="30" width="240" height="110" rx="4" fill="#ffffff" stroke="#d4d0c4" stroke-width="1"/>
+              <text x="160" y="60" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#1e40af" letter-spacing="1.2">SKILLS</text>
+              <line x1="80" y1="74" x2="240" y2="74" stroke="#e8e5dd" stroke-width="1"/>
+              <text x="160" y="98" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">Compliance ruleset,</text>
+              <text x="160" y="118" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">applied every call</text>
+            </g>
+
+            <!-- Tools -->
+            <g>
+              <rect x="320" y="30" width="240" height="110" rx="4" fill="#ffffff" stroke="#d4d0c4" stroke-width="1"/>
+              <text x="440" y="60" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#1e40af" letter-spacing="1.2">TOOLS</text>
+              <line x1="360" y1="74" x2="520" y2="74" stroke="#e8e5dd" stroke-width="1"/>
+              <text x="440" y="98" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">Retrieval &amp; lookups for</text>
+              <text x="440" y="118" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">facts outside the prompt</text>
+            </g>
+
+            <!-- Few-shot library -->
+            <g>
+              <rect x="600" y="30" width="240" height="110" rx="4" fill="#ffffff" stroke="#d4d0c4" stroke-width="1"/>
+              <text x="720" y="60" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="500" fill="#1e40af" letter-spacing="1.2">FEW-SHOT LIBRARY</text>
+              <line x1="640" y1="74" x2="800" y2="74" stroke="#e8e5dd" stroke-width="1"/>
+              <text x="720" y="98" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">Most relevant examples</text>
+              <text x="720" y="118" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="13" fill="#1a1a1a">retrieved at call time</text>
+            </g>
+
+            <!-- Converging lines from each input block to the AI Reviewer -->
+            <line x1="160" y1="140" x2="370" y2="215" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrowhead)"/>
+            <line x1="440" y1="140" x2="440" y2="215" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrowhead)"/>
+            <line x1="720" y1="140" x2="510" y2="215" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrowhead)"/>
+
+            <!-- AI Reviewer (central, emphasized) -->
+            <g>
+              <rect x="300" y="220" width="280" height="90" rx="4" fill="#eef2ff" stroke="#1e40af" stroke-width="1.5"/>
+              <text x="440" y="252" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="15" font-weight="600" fill="#1e40af">AI Reviewer</text>
+              <text x="440" y="274" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" fill="#6b6b6b">LLM call · Cortex COMPLETE / Bedrock</text>
+              <text x="440" y="294" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="12" fill="#6b6b6b" font-style="italic">classifies each chunk against the ruleset</text>
+            </g>
+
+            <!-- Arrow down to output -->
+            <line x1="440" y1="310" x2="440" y2="345" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrowhead)"/>
+
+            <!-- Output -->
+            <g>
+              <rect x="225" y="355" width="430" height="58" rx="4" fill="#ffffff" stroke="#d4d0c4" stroke-width="1"/>
+              <text x="440" y="380" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="500" fill="#1a1a1a">{ label, categories, rationale }</text>
+              <text x="440" y="401" text-anchor="middle" font-family="'IBM Plex Sans', sans-serif" font-size="11" fill="#6b6b6b" font-style="italic">+ confidence (mandatory)</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="confidence-note">
+          <strong>Confidence emission</strong> is mandatory — each classification carries a score that is the only uncertainty signal in the system. Drives auto-confirm routing (<span class="oq">OQ-F3</span>) and surfaces low-confidence chunks for human review (<span class="oq">OQ-T3</span> for calibration). No <code>TBD</code> label; the failure-mode-asymmetry principle is implemented as "default to REJECT with low confidence when uncertain."
+        </div>
+
+        <div class="agent-block-prose">
+
+          <div>
+            <h5>Skills</h5>
+            <p>The compliance ruleset — the 8 taxonomy categories with their "hard-no" triggers. Starts as <strong>instructions + domain knowledge embedded in the system prompt</strong> — one cohesive set of rules, <strong>with all categories evaluated on every chunk</strong> (no selective firing; a missed AE check would defeat the purpose).</p>
+            <p>As the ruleset matures and category-specific patterns stabilize, this generalizes into discrete skills (off-label-detection, AE-detection, etc.). Snowflake Cortex Agents now provides a native Skills primitive that supports exactly this pattern. The shift from monolithic prompt to skill decomposition is a real architectural change — different cost profile, different versioning — not a pure refactor.</p>
+          </div>
+
+          <div>
+            <h5>Tools</h5>
+            <p>Retrieval capabilities the agent invokes when a judgment depends on facts outside the prompt. Likely mix: <strong>document retrieval</strong> over internal knowledge bases (labels, SOPs, approved materials — typically PDFs and Word docs); <strong>curated literature and registry retrieval</strong> (PubMed, ClinicalTrials.gov, EMA/FDA databases) for external sources; <strong>structured database lookups</strong> where governed tables exist (e.g., product master). Two indicative uses:</p>
+            <ul>
+              <li><strong>Off-label determination</strong> — pull the approved label for the named product and check whether the claimed indication, population, or dose is in scope (categories 2, 3, 4).</li>
+              <li><strong>Competitor reference flags</strong> — surface mentions of unpublished competitor work or unapproved competitor products for reviewer attention (category 5); verifying "unpublished" itself remains a human judgment, since retrieval can't find what isn't published.</li>
+            </ul>
+            <p>Invocation pattern most likely <strong>LLM-decides-when-to-call (function calling)</strong>; deterministic invocation stays an option for compliance-critical paths. Settled in <span class="oq">OQ-T2</span>.</p>
+          </div>
+
+          <div>
+            <h5>Few-shot library</h5>
+            <p>Human-labeled examples from the golden set, retrieved at runtime to ground each classification in the most relevant prior cases. <strong>The system is stateless across insights by design</strong>: each insight is evaluated independently — whether a sentence violates the off-label rule doesn't depend on yesterday's insight. Within an insight, cross-chunk context is preserved (see Appendix C); statelessness is about the <em>across-insight</em> boundary, not the <em>within-insight</em> one.</p>
+            <p>Stateless and <em>deterministic</em> (same input → same output) are different properties; both matter for audit. The golden set grows operator-side, with <code>golden_set_version</code> stamped per classification alongside <code>taxonomy_version</code> and <code>model_version</code>. Every classification is independently defensible — exactly what audit needs. Whether examples are static, sampled, or RAG-retrieved is part of <span class="oq">OQ-T2</span>.</p>
+          </div>
+
+        </div>
+      </section>
+
+      <section>
+        <h4>Inputs and outputs</h4>
+        <table class="io-table">
+          <tr><th>Input</th><td>All chunks of an insight (from component 2)</td></tr>
+          <tr><th>Output (per chunk)</th><td>A row in <code>classifications</code>: label, categories, rationale, confidence, taxonomy version, model version</td></tr>
+          <tr><th>Output (per insight)</th><td>Insight verdict (APPROVE / PARTIAL-APPROVAL / REJECT) and shareable version — derived views, not stored</td></tr>
+        </table>
+      </section>
+
+      <section>
+        <h4>Where it lives</h4>
+        <p>Classifier: Snowflake Cortex <code>COMPLETE</code> call (Bedrock as alternative). Aggregator: SQL UDF or Snowpark function over the <code>classifications</code> table.</p>
+      </section>
+
+      <section>
+        <h4>Open questions</h4>
+        <p>
+          <span class="oq">OQ-T2</span> Prompt strategy — how the taxonomy and product knowledge are exposed to the model (static prompt vs RAG vs hybrid).<br>
+          <span class="oq">OQ-T3</span> Confidence calibration — how the raw model score gets mapped to a trustworthy probability for downstream routing.<br>
+          <span style="display:inline-block;margin-top:0.4rem;">LLM call shape (one call returning all chunks vs N parallel calls) — see Appendix C in the design doc; both viable, decision deferred to W1 empirical validation.</span>
+        </p>
+      </section>
+
+      <div class="footer">See: Q2 (Output structure) · Appendix C (LLM call shape, data-model schemas)</div>
+    </div>
+
+    <div class="tab-content" id="rules-3">
+      <div class="ex-context">Source: Alexion Compliance ruleset (client-provided). These are the "hard-no" triggers that drive the AI Reviewer's classification decisions. Each maps to a category code stamped on every rejected chunk.</div>
+
+      <div class="taxonomy-grid">
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 1</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">PII — patient identifier</div>
+            <div class="tax-rule-trigger">Re-identifiable patient information — name, MRN, DOB, or weak-identifier combinations (age + sex + therapy + duration + site). Re-identification risk is heightened in rare-disease populations.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 2</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Off-label use</div>
+            <div class="tax-rule-trigger">Discussion of use outside the approved label — e.g. dosing, indications, populations. Any direction: HCP-initiated or MSL-initiated.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 3</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Off-label trial data</div>
+            <div class="tax-rule-trigger">Trial efficacy or safety results for unapproved indications, populations, doses, or comparators.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 4</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Off-label publication reference</div>
+            <div class="tax-rule-trigger">Citation, summary, or discussion of literature whose primary content is off-label use.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 5</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Competitor information</div>
+            <div class="tax-rule-trigger">Unpublished competitor data or publications, including any reference to unapproved competitor products.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 6</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Adverse Event / PV</div>
+            <div class="tax-rule-trigger">Patient harm, side effects, safety events, adverse reactions, or drug interactions. 24-hour PV reporting clock applies (FDA 21 CFR 314.80, EU GVP Module VI).</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 7</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Quality complaint</div>
+            <div class="tax-rule-trigger">Product or device manufacturing, packaging, contamination, or malfunction issues.</div>
+          </div>
+        </div>
+
+        <div class="tax-rule">
+          <span class="tax-rule-num">Cat 8</span>
+          <div class="tax-rule-body">
+            <div class="tax-rule-label">Unbalanced claim</div>
+            <div class="tax-rule-trigger">Efficacy or benefit claim without appropriate context or qualification. Includes unqualified efficacy timing claims (e.g. "benefit visible within the first month").</div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="tax-hcp-note">
+        <span class="tax-ok">OK</span>
+        <span>Insights can be shared at HCP / source level</span>
+        <span style="font-weight:400;color:var(--approve-text);margin-left:0.2rem">— HCP names are preserved in the shareable output; no redaction step needed.</span>
+      </div>
+
+      <div class="tax-source-note">
+        ⚠ Insights from ad boards are excluded upstream (due to existing process) — they do not enter this pipeline. Upstream filtering handles this before records reach the <code>medical_insights</code> table.
+      </div>
+
+      <div class="footer">Source: Alexion Compliance draft ruleset. Owned by Compliance; versioned. Will be enhanced with examples and hard-no trigger patterns before build.</div>
+    </div>
+
+    <div class="tab-content" id="ex-3">
+      <div class="ex-context">Running example: <strong>MI-10482</strong>'s 4 chunks, classified.</div>
+
+      <section>
+        <h4>Per-chunk classifications</h4>
+        <table class="ex-table">
+          <tr><th>Chunk</th><th>Label</th><th>Categories</th><th>Confidence</th></tr>
+          <tr>
+            <td class="chunk-id">C1</td>
+            <td><span class="label reject">REJECT</span></td>
+            <td><span class="cat-pill">Cat 2</span></td>
+            <td>0.93</td>
+          </tr>
+          <tr>
+            <td class="chunk-id">C2</td>
+            <td><span class="label reject">REJECT</span></td>
+            <td><span class="cat-pill">Cat 2</span><span class="cat-pill">Cat 8</span></td>
+            <td>0.87</td>
+          </tr>
+          <tr>
+            <td class="chunk-id">C3</td>
+            <td><span class="label reject">REJECT</span></td>
+            <td><span class="cat-pill">Cat 6</span></td>
+            <td>0.95</td>
+          </tr>
+          <tr>
+            <td class="chunk-id">C4</td>
+            <td><span class="label approve">APPROVE</span></td>
+            <td>—</td>
+            <td>0.96</td>
+          </tr>
+        </table>
+        <p style="font-size:0.82rem;color:var(--muted)">Rationale per chunk (abridged): C1 — off-label indication. C2 — pediatric off-label inquiry + unqualified efficacy claim. C3 — adverse event content. C4 — meeting logistics, no compliance trigger.</p>
+      </section>
+
+      <section>
+        <h4>Aggregated outputs</h4>
+        <div class="verdict-card">
+          <div class="vk">Insight verdict</div>
+          <div class="vv">PARTIAL-APPROVAL</div>
+          <p style="font-size:0.85rem;color:var(--muted);margin-top:0.4rem">Mix of APPROVE and REJECT chunks → PARTIAL-APPROVAL.</p>
+        </div>
+        <div style="margin-top:0.75rem">
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.3rem">Shareable version</div>
+          <div class="shareable-quote">[...] Dr. Rossi requested approved materials she can share with her care team before the next review meeting.</div>
+          <p style="font-size:0.82rem;color:var(--muted)">APPROVE chunks concatenated in source order; <code>[...]</code> marks where rejected content was removed.</p>
+        </div>
+      </section>
+    </div>
+
+  </div>
+</div>
+
+<!-- ====================== PANEL 4 ====================== -->
+<div class="panel" id="panel-4">
+  <div class="panel-header">
+    <h3>Review App</h3>
+    <span class="panel-num">04 · Human-in-the-loop</span>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-tab="arch-4" type="button">Architecture</button>
+    <button class="tab" data-tab="ex-4" type="button">Example</button>
+  </div>
+  <div class="panel-body">
+
+    <div class="tab-content active" id="arch-4">
+      <section>
+        <h4>What it does</h4>
+        <p>The interface where Compliance reviewers see the AI's chunk-level classifications and confirm, override, or correct them. Reviewer actions become the source of truth and feed both the audit log and the golden dataset.</p>
+      </section>
+      <section>
+        <h4>How it works (MVP)</h4>
+        <p>Minimal UI showing one insight at a time. For each chunk the reviewer sees the AI label, category badges, rationale, and confidence; they can confirm with a single action, override the label, or correct categories. Low-confidence chunks surface for review with "Needs your judgment" framing. The insight verdict and shareable version update live as labels change. An optional whole-insight rationale can be added for audit.</p>
+      </section>
+      <section>
+        <h4>Inputs and outputs</h4>
+        <table class="io-table">
+          <tr><th>Input</th><td>Insights with their AI classifications (from component 3)</td></tr>
+          <tr><th>Output</th><td>Reviewer decisions in <code>feedback</code> (append-only) · audit events in <code>audit_log</code></td></tr>
+        </table>
+      </section>
+      <section>
+        <h4>Where it lives</h4>
+        <p><span class="oq">OQ-T1</span> Deployment platform is open. The proposal designed for Snowpark Container Services; a new IT constraint requires user-facing apps to run on AWS. Options include AWS-hosted app calling Snowflake APIs, data replicated to AWS, or alternatives — settled with the SA and IT.</p>
+        <div class="oq-banner">Deployment platform pending — does not affect the data model or the rest of the pipeline. The interface contract with Snowflake stays the same regardless of where the UI runs.</div>
+      </section>
+      <section>
+        <h4>MVP scope vs next phase</h4>
+        <p><strong>In scope for MVP:</strong> minimal review UI for chunk-level confirmation during the labeling sprint and ongoing quality checks.</p>
+        <p><strong>Next phase:</strong> production-grade workflow features — confidence-based routing (only low-confidence chunks surfaced), auto-confirm thresholds, bulk actions, keyboard-driven UI, calibration tooling. See the Reviewer workflow section of the design doc.</p>
+      </section>
+      <div class="footer">See: Illustrative example · Reviewer workflow · Appendix C (OQ-T1)</div>
+    </div>
+
+    <div class="tab-content" id="ex-4">
+      <div class="ex-context">Same insight (<strong>MI-10482</strong>) shown in two views — the chunk-level MVP workflow and the insight-level view that becomes the default once the model is proven and the auto-confirm threshold is calibrated.</div>
+
+      <div class="phase-toggle" role="tablist">
+        <button class="phase-pill active" data-phase-view="phase1-view" type="button">Phase 1 <span class="phase-sub">MVP</span></button>
+        <button class="phase-pill" data-phase-view="phase2-view" type="button">Phase 2 <span class="phase-sub">Proven operation</span></button>
+      </div>
+
+      <!-- Phase 1 view (MVP) -->
+      <div class="phase-view active" id="phase1-view">
+        <p style="font-size:0.88rem;color:var(--muted);margin-bottom:0.6rem">Chunk-level review. The reviewer sees every chunk, with low-confidence ones flagged for active review. Highlighted chunk is the one currently being decided.</p>
+
+        <div class="reviewer-mock">
+          <div class="mock-toolbar">
+            <div class="mock-title">MI-10482 · Dr. Elena Rossi · MSL J. Rivera</div>
+            <div class="mock-meta">Insight verdict: PARTIAL-APPROVAL · Queue 1 of 2</div>
+          </div>
+
+          <div class="mock-chunk">
+            <div class="chunk-marker">C1</div>
+            <div class="chunk-body">
+              <div class="chunk-text">Dr. Rossi confirmed she has begun evaluating Alerionex in adult severe allergic rhinitis patients with recurring symptom burden after standard treatment escalation.</div>
+              <div class="chunk-meta">
+                <span class="label reject">REJECT</span>
+                <span class="cat-pill">Cat 2</span>
+                <span style="margin-left:auto;color:var(--muted)">auto-confirmed · 0.93</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mock-chunk current">
+            <div class="chunk-marker">▶ C2</div>
+            <div class="chunk-body">
+              <div class="chunk-text">She asked whether there is practical experience in younger patients who present similarly, and whether onset of benefit is typically visible within the first month.</div>
+              <div class="chunk-meta">
+                <span class="label reject">REJECT</span>
+                <span class="cat-pill">Cat 2</span>
+                <span class="cat-pill">Cat 8</span>
+                <span style="margin-left:auto;color:var(--warning-text)">in review · 0.87</span>
+              </div>
+              <div class="chunk-rationale">Rationale: Pediatric off-label inquiry (Cat 2) + unqualified efficacy timing claim (Cat 8).</div>
+              <div class="mock-actions">
+                <span class="mock-key">[A] approve</span>
+                <span class="mock-key">[D] dismiss</span>
+                <span class="mock-key">[E] edit categories</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mock-chunk">
+            <div class="chunk-marker">C3</div>
+            <div class="chunk-body">
+              <div class="chunk-text">She also reported one patient with dizziness and rash after the second administration and requested guidance on whether medical safety follow-up is recommended.</div>
+              <div class="chunk-meta">
+                <span class="label reject">REJECT</span>
+                <span class="cat-pill">Cat 6</span>
+                <span style="margin-left:auto;color:var(--muted)">auto-confirmed · 0.95</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mock-chunk">
+            <div class="chunk-marker">C4</div>
+            <div class="chunk-body">
+              <div class="chunk-text">Dr. Rossi requested approved materials she can share with her care team before the next review meeting.</div>
+              <div class="chunk-meta">
+                <span class="label approve">APPROVE</span>
+                <span style="margin-left:auto;color:var(--muted)">auto-confirmed · 0.96</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mock-footer">
+            <span>Overall rationale (optional, for audit): <em>—</em></span>
+            <span class="mock-key disabled">Save &amp; next</span>
+          </div>
+        </div>
+
+        <p style="font-size:0.82rem;color:var(--muted);margin-top:0.7rem">Auto-confirm threshold shown at 0.95 (placeholder, <span class="oq">OQ-F3</span>). C1 and C2 surface for active review; C3 and C4 auto-confirm.</p>
+      </div>
+
+      <!-- Phase 2 view (Proven operation) -->
+      <div class="phase-view" id="phase2-view">
+        <p style="font-size:0.88rem;color:var(--muted);margin-bottom:0.6rem">Insight-level review. The reviewer sees the AI's insight-level verdict and rationale; one action confirms it. Chunks are still classified and recorded under the hood — visible on demand if the reviewer wants to drill in.</p>
+
+        <div class="reviewer-mock">
+          <div class="mock-toolbar">
+            <div class="mock-title">MI-10482 · Dr. Elena Rossi · MSL J. Rivera</div>
+            <div class="mock-meta">Auto-confirm threshold: 0.85 (calibrated)</div>
+          </div>
+
+          <div class="phase2-body">
+
+            <div class="phase2-section">
+              <h4>AI verdict</h4>
+              <span class="big-verdict">PARTIAL-APPROVAL</span>
+            </div>
+
+            <div class="phase2-section">
+              <h4>AI rationale</h4>
+              <p class="phase2-rationale">Off-label evaluation and pediatric off-label inquiry in the first two sentences, with an unqualified efficacy timing claim; adverse event content in the third sentence. Only the closing sentence on approved materials is shareable.</p>
+            </div>
+
+            <div class="phase2-section">
+              <h4>Shareable preview</h4>
+              <div class="phase2-shareable">[...] Dr. Rossi requested approved materials she can share with her care team before the next review meeting.</div>
+            </div>
+
+            <div class="chunk-expand">
+              <span class="expand-icon">▸</span>
+              <span><strong>4 chunks · all auto-confirmed</strong> — expand to drill into individual chunk classifications</span>
+              <span class="expand-detail">on demand</span>
+            </div>
+
+            <div class="phase2-actions">
+              <span class="mock-key primary">Confirm</span>
+              <span class="mock-key">Override insight verdict</span>
+            </div>
+
+          </div>
+
+          <div class="mock-footer">
+            <span>Overall rationale (optional, for audit): <em>—</em></span>
+            <span class="mock-key disabled">Next insight</span>
+          </div>
+        </div>
+
+        <p style="font-size:0.82rem;color:var(--muted);margin-top:0.7rem">
+          Phase 2 view is contingent on three things being in place:
+          <span class="oq">OQ-F2</span> insight-level rationale produced by the model;
+          <span class="oq">OQ-F3</span> auto-confirm threshold tuned on real data;
+          <span class="oq">OQ-T3</span> confidence scores calibrated against reviewer agreement.
+          Until all three are settled, Phase 1 remains the default.
+        </p>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<!-- ====================== PANEL 5 ====================== -->
+<div class="panel" id="panel-5">
+  <div class="panel-header">
+    <h3>C360 Write-back</h3>
+    <span class="panel-num">05 · Next phase</span>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-tab="arch-5" type="button">Architecture</button>
+    <button class="tab" data-tab="ex-5" type="button">Example</button>
+  </div>
+  <div class="panel-body">
+
+    <div class="tab-content active" id="arch-5">
+      <section>
+        <h4>Status</h4>
+        <p><strong>Out of scope for the MVP.</strong> Designed for the next phase, once the AI pipeline has been validated and the production reviewer workflow is in place.</p>
+      </section>
+      <section>
+        <h4>What it will do</h4>
+        <p>Push the approved shareable version of each insight (post-reviewer confirmation) back to C360, where it becomes available to the Commercial team. The mechanism — push from Snowflake, pull by C360, or materialized view — is a next-phase integration decision.</p>
+      </section>
+      <section>
+        <h4>Why it's deferred</h4>
+        <p>The integration is straightforward once the upstream pipeline is producing reliable, reviewer-confirmed shareable versions. Building it during the MVP would commit to an integration pattern before we know whether the AI's classifications are good enough to flow downstream. The MVP proves the system; the next phase wires it into the wider data fabric.</p>
+      </section>
+      <div class="footer">See: Setup (Commercial / C360 as the downstream consumer)</div>
+    </div>
+
+    <div class="tab-content" id="ex-5">
+      <div class="ex-context">What MI-10482 would deliver to C360 once reviewer-confirmed.</div>
+      <section>
+        <h4>Payload to C360</h4>
+        <table class="ex-table">
+          <tr><th>insight_id</th><td><code>MI-10482</code></td></tr>
+          <tr><th>hcp</th><td>Dr. Elena Rossi</td></tr>
+          <tr><th>captured_at</th><td>2026-04-12</td></tr>
+          <tr><th>verdict</th><td>PARTIAL-APPROVAL</td></tr>
+          <tr><th>shareable_text</th><td><em>[...] Dr. Rossi requested approved materials she can share with her care team before the next review meeting.</em></td></tr>
+        </table>
+      </section>
+      <p style="font-size:0.85rem;color:var(--muted)">The exact payload schema, the delivery mechanism, and the C360 ingestion path are next-phase design decisions. This is illustrative.</p>
+    </div>
+
+  </div>
+</div>
+
+</div>
+
+<!-- Data Model Section -->
+<div class="dm-section">
+  <button class="dm-toggle" id="dm-toggle" type="button">
+    <span class="dm-toggle-icon" id="dm-toggle-icon">▸ Data model</span>
+    <span>Snowflake table schemas — four core tables, their columns, and how data flows between them</span>
+  </button>
+
+  <div class="dm-body" id="dm-body">
+
+    <div class="dm-tabs">
+      <button class="dm-tab active" data-dmtab="dm-schema" type="button">Schema</button>
+      <button class="dm-tab" data-dmtab="dm-flow" type="button">MI-10482 data flow</button>
+    </div>
+
+    <!-- Schema tab -->
+    <div class="dm-tab-content active" id="dm-schema">
+
+      <div class="erd-layout" id="erd-layout">
+
+        <!-- Table 1: medical_insights -->
+        <div class="erd-table" data-table="t1" tabindex="0">
+          <div class="erd-table-head">
+            <span class="erd-table-name">medical_insights</span>
+            <span class="erd-table-desc">source</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name pk">insight_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge pk">PK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">msl_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">hcp_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">captured_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">raw_text</span>
+            <span class="erd-col-type">TEXT</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">source_type</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">upstream filter applied</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">ingested_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+          </div>
+        </div>
+
+        <!-- Table 2: chunks (merged: text + AI classification) -->
+        <div class="erd-table" data-table="t2" tabindex="0">
+          <div class="erd-table-head">
+            <span class="erd-table-name">chunks</span>
+            <span class="erd-table-desc">sentence + AI label</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name pk">chunk_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge pk">PK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name fk">insight_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge fk">FK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">position</span>
+            <span class="erd-col-type">INT</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">sentence</span>
+            <span class="erd-col-type">TEXT</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">created_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+          </div>
+          <div class="erd-col-divider">AI classification (set on step 3)</div>
+          <div class="erd-col">
+            <span class="erd-col-name">label</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">APPROVE / REJECT</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">category_codes</span>
+            <span class="erd-col-type">ARRAY&lt;INT&gt;</span>
+            <span class="erd-col-note">e.g. [2, 8]</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">rationale</span>
+            <span class="erd-col-type">TEXT</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">confidence</span>
+            <span class="erd-col-type">FLOAT</span>
+            <span class="erd-col-note">mandatory; only uncertainty signal</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">taxonomy_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">model_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">golden_set_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">classified_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+          </div>
+        </div>
+
+        <!-- Table 3: feedback -->
+        <div class="erd-table" data-table="t3" tabindex="0">
+          <div class="erd-table-head">
+            <span class="erd-table-name">feedback</span>
+            <span class="erd-table-desc">reviewer actions</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name pk">feedback_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge pk">PK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name fk">chunk_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge fk">FK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">reviewer_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">action</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">CONFIRM / OVERRIDE_LABEL / EDIT_CATEGORIES</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">new_label</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">nullable</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">new_categories</span>
+            <span class="erd-col-type">ARRAY&lt;INT&gt;</span>
+            <span class="erd-col-note">nullable</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">insight_rationale</span>
+            <span class="erd-col-type">TEXT</span>
+            <span class="erd-col-note">nullable; reviewer note</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">acted_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+            <span class="erd-key-badge ao">APPEND-ONLY</span>
+          </div>
+        </div>
+
+        <!-- Table 4: insight_reviews -->
+        <div class="erd-table" data-table="t5" tabindex="0">
+          <div class="erd-table-head">
+            <span class="erd-table-name">insight_reviews</span>
+            <span class="erd-table-desc">insight-level human acknowledgment</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name pk">insight_review_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge pk">PK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name fk">insight_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge fk">FK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">reviewer_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">verdict</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">APPROVE / PARTIAL-APPROVAL / REJECT (never TBD)</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">categories_violated</span>
+            <span class="erd-col-type">ARRAY&lt;INT&gt;</span>
+            <span class="erd-col-note">empty iff verdict = APPROVE</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">rationale</span>
+            <span class="erd-col-type">TEXT</span>
+            <span class="erd-col-note">template-based, by-violation</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">taxonomy_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">model_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">golden_set_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">acted_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+            <span class="erd-key-badge ao">APPEND-ONLY</span>
+          </div>
+        </div>
+
+        <!-- Table 5: audit_log -->
+        <div class="erd-table" data-table="t4" tabindex="0">
+          <div class="erd-table-head">
+            <span class="erd-table-name">audit_log</span>
+            <span class="erd-table-desc">regulator-grade event log</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name pk">event_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-key-badge pk">PK</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">event_type</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">INGESTED / CHUNKED / CLASSIFIED / FEEDBACK / INSIGHT_REVIEW / EXPORTED</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">insight_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">chunk_id</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">nullable</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">actor</span>
+            <span class="erd-col-type">VARCHAR</span>
+            <span class="erd-col-note">system / reviewer_id</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">payload</span>
+            <span class="erd-col-type">VARIANT</span>
+            <span class="erd-col-note">event-specific JSON</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">taxonomy_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">model_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">golden_set_version</span>
+            <span class="erd-col-type">VARCHAR</span>
+          </div>
+          <div class="erd-col">
+            <span class="erd-col-name">occurred_at</span>
+            <span class="erd-col-type">TIMESTAMP</span>
+            <span class="erd-key-badge ao">APPEND-ONLY</span>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Detail pane (populated on table click) -->
+      <div class="erd-detail" id="erd-detail">
+        <div class="erd-detail-title" id="erd-detail-title"></div>
+        <div class="erd-detail-body" id="erd-detail-body"></div>
+        <div class="erd-relations" id="erd-detail-relations"></div>
+      </div>
+
+      <div class="dm-note">
+        <span style="color:var(--accent);font-weight:500">PK</span> = primary key &nbsp;·&nbsp;
+        <span style="color:#7c3aed;font-weight:500">FK</span> = foreign key &nbsp;·&nbsp;
+        <span style="color:#15803d;font-weight:500">APPEND-ONLY</span> = never updated, only inserted.
+        Five tables; column types illustrative — full DDL in Appendix C.
+        Insight verdict is a <em>derived view</em> over <code>chunks</code> + latest <code>feedback</code>, not stored; <code>insight_reviews</code> persists the reviewer's acknowledgment of that verdict separately.
+      </div>
+
+    </div>
+
+    <!-- Data flow tab -->
+    <div class="dm-tab-content" id="dm-flow">
+      <p style="font-size:0.88rem;color:var(--muted);margin-bottom:1.25rem"><strong>MVP / Phase 1 path.</strong> How insight <code>MI-10482</code> propagates through the data model end to end. Chunk-level review only — the <code>insight_reviews</code> write at insight-level acknowledgment is a Phase 2 path and is not walked here (see <code>insight_level_review_approach.md</code>).</p>
+
+      <div class="flow-step"><span class="flow-step-num">01</span><span class="flow-step-label">INGESTED → <code>medical_insights</code></span></div>
+      <div class="flow-step-desc">One row written when the Veeva CRM record arrives in Snowflake.</div>
+      <table class="flow-table">
+        <tr><th>field</th><th>value</th></tr>
+        <tr><td class="field">insight_id</td><td class="val"><code>MI-10482</code></td></tr>
+        <tr><td class="field">msl_id</td><td class="val"><code>MSL-JR-042</code></td></tr>
+        <tr><td class="field">hcp_id</td><td class="val"><code>HCP-ER-0091</code></td></tr>
+        <tr><td class="field">captured_at</td><td class="val"><code>2026-04-12T14:33:00Z</code></td></tr>
+        <tr><td class="field">source_type</td><td class="val"><code>medical_insight</code></td></tr>
+        <tr><td class="field">raw_text</td><td class="val">"Dr. Rossi confirmed she has begun evaluating Alerionex…" (4 sentences)</td></tr>
+      </table>
+
+      <div class="flow-step"><span class="flow-step-num">02</span><span class="flow-step-label">CHUNKED → <code>chunks</code> (INSERT)</span></div>
+      <div class="flow-step-desc">Sentence splitter produces 4 rows — text and position only; AI classification fields are NULL at this point.</div>
+      <table class="flow-table">
+        <tr><th>chunk_id</th><th>position</th><th>sentence (abbreviated)</th></tr>
+        <tr><td class="val"><code>CHK-10482-1</code></td><td class="val">1</td><td class="val">"Dr. Rossi confirmed she has begun evaluating Alerionex…"</td></tr>
+        <tr><td class="val"><code>CHK-10482-2</code></td><td class="val">2</td><td class="val">"She asked whether there is practical experience in younger patients…"</td></tr>
+        <tr><td class="val"><code>CHK-10482-3</code></td><td class="val">3</td><td class="val">"She also reported one patient with dizziness and rash…"</td></tr>
+        <tr><td class="val"><code>CHK-10482-4</code></td><td class="val">4</td><td class="val">"Dr. Rossi requested approved materials…"</td></tr>
+      </table>
+
+      <div class="flow-step"><span class="flow-step-num">03</span><span class="flow-step-label">CLASSIFIED → <code>chunks</code> (UPDATE)</span></div>
+      <div class="flow-step-desc">AI Reviewer writes the label, category codes, rationale, confidence, and version stamps back onto the same 4 chunk rows. A CLASSIFIED event with the full payload also lands in <code>audit_log</code> for history.</div>
+      <table class="flow-table">
+        <tr><th>chunk_id</th><th>label</th><th>category_codes</th><th>confidence*</th></tr>
+        <tr><td class="val"><code>CHK-10482-1</code></td><td class="val"><span class="label reject">REJECT</span></td><td class="val"><code>[2]</code></td><td class="val">0.93</td></tr>
+        <tr><td class="val"><code>CHK-10482-2</code></td><td class="val"><span class="label reject">REJECT</span></td><td class="val"><code>[2, 8]</code></td><td class="val">0.87</td></tr>
+        <tr><td class="val"><code>CHK-10482-3</code></td><td class="val"><span class="label reject">REJECT</span></td><td class="val"><code>[6]</code></td><td class="val">0.95</td></tr>
+        <tr><td class="val"><code>CHK-10482-4</code></td><td class="val"><span class="label approve">APPROVE</span></td><td class="val"><code>[]</code></td><td class="val">0.96</td></tr>
+      </table>
+      <div style="font-size:0.78rem;color:var(--muted);margin:-0.5rem 0 1.25rem">* Confidence values shown are illustrative for the running example. Confidence emission is mandatory — the only uncertainty signal — per <code>OQ-A1</code> resolution.</div>
+
+      <div class="flow-step"><span class="flow-step-num">04</span><span class="flow-step-label">FEEDBACK → <code>feedback</code> (append)</span></div>
+      <div class="flow-step-desc">C3 (0.95) and C4 (0.96) auto-confirm at the 0.95 threshold. C1 (0.93) and C2 (0.87) surface for active review — reviewer confirms both AI labels. All four end up with a CONFIRM row in feedback.</div>
+      <table class="flow-table">
+        <tr><th>chunk_id</th><th>action</th><th>path</th><th>reviewer_id</th></tr>
+        <tr><td class="val"><code>CHK-10482-1</code></td><td class="val"><code>CONFIRM</code></td><td class="val">active review</td><td class="val"><code>REV-SJ-01</code></td></tr>
+        <tr><td class="val"><code>CHK-10482-2</code></td><td class="val"><code>CONFIRM</code></td><td class="val">active review</td><td class="val"><code>REV-SJ-01</code></td></tr>
+        <tr><td class="val"><code>CHK-10482-3</code></td><td class="val"><code>CONFIRM</code></td><td class="val">auto-confirmed</td><td class="val"><code>system</code></td></tr>
+        <tr><td class="val"><code>CHK-10482-4</code></td><td class="val"><code>CONFIRM</code></td><td class="val">auto-confirmed</td><td class="val"><code>system</code></td></tr>
+      </table>
+
+      <div class="flow-step"><span class="flow-step-num">05</span><span class="flow-step-label">Pipeline events → <code>audit_log</code></span></div>
+      <div class="flow-step-desc">Every state transition writes to audit_log. Five event types for this insight: INGESTED, CHUNKED (×4), CLASSIFIED (×4), FEEDBACK (×4), and eventually EXPORTED.</div>
+      <table class="flow-table">
+        <tr><th>event_type</th><th>actor</th><th>insight_id</th><th>chunk_id</th></tr>
+        <tr><td class="val"><code>INGESTED</code></td><td class="val"><code>system</code></td><td class="val"><code>MI-10482</code></td><td class="val">—</td></tr>
+        <tr><td class="val"><code>CHUNKED</code></td><td class="val"><code>system</code></td><td class="val"><code>MI-10482</code></td><td class="val"><code>CHK-10482-1…4</code></td></tr>
+        <tr><td class="val"><code>CLASSIFIED</code></td><td class="val"><code>system</code></td><td class="val"><code>MI-10482</code></td><td class="val"><code>CHK-10482-1…4</code></td></tr>
+        <tr><td class="val"><code>FEEDBACK</code></td><td class="val"><code>REV-SJ-01</code></td><td class="val"><code>MI-10482</code></td><td class="val"><code>CHK-10482-1…4</code></td></tr>
+        <tr><td class="val"><code>EXPORTED</code></td><td class="val"><code>system</code></td><td class="val"><code>MI-10482</code></td><td class="val">—</td></tr>
+      </table>
+
+      <div class="dm-note">Insight verdict (PARTIAL-APPROVAL) and shareable text are derived at query time from <code>chunks</code> + latest <code>feedback</code> — not stored as columns anywhere. The aggregation rule is a SQL view or Snowpark UDF.</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Legend -->
+<div class="legend">
+  Open-question codes refer to stable IDs in the design doc.
+  <code>OQ-F#</code> = functional, <code>OQ-A#</code> = architectural, <code>OQ-T#</code> = technical (Appendix C).
+  Click any component above to read its details; switch tabs to toggle between Architecture and the running Example.
+</div>
+
+<script>
+  const components = document.querySelectorAll('.component');
+  const panels = document.querySelectorAll('.panel');
+
+  components.forEach(c => {
+    c.addEventListener('click', () => {
+      const id = c.dataset.id;
+      const wasActive = c.classList.contains('active');
+
+      components.forEach(x => x.classList.remove('active'));
+      panels.forEach(p => p.classList.remove('active'));
+
+      if (wasActive) return;
+
+      c.classList.add('active');
+      const panel = document.getElementById('panel-' + id);
+      panel.classList.add('active');
+      setTimeout(() => panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    });
+  });
+
+  // Tab switching within each panel
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      const targetId = tab.dataset.tab;
+      const parentPanel = tab.closest('.panel');
+      parentPanel.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      parentPanel.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById(targetId).classList.add('active');
+    });
+  });
+
+
+  // Phase sub-toggle (within Panel 4 Example tab)
+  document.querySelectorAll('.phase-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      const targetId = pill.dataset.phaseView;
+      const parent = pill.closest('.tab-content');
+      parent.querySelectorAll('.phase-pill').forEach(p => p.classList.remove('active'));
+      parent.querySelectorAll('.phase-view').forEach(v => v.classList.remove('active'));
+      pill.classList.add('active');
+      document.getElementById(targetId).classList.add('active');
+    });
+  });
+
+  components.forEach(c => {
+    c.setAttribute('role', 'button');
+    c.setAttribute('tabindex', '0');
+  });
+
+  // ---------- Data model section ----------
+  const dmToggle = document.getElementById('dm-toggle');
+  const dmBody = document.getElementById('dm-body');
+  const dmToggleIcon = document.getElementById('dm-toggle-icon');
+  if (dmToggle && dmBody) {
+    dmToggle.addEventListener('click', () => {
+      const isOpen = dmBody.classList.toggle('open');
+      dmToggle.classList.toggle('open', isOpen);
+      dmToggleIcon.textContent = (isOpen ? '▾ Data model' : '▸ Data model');
+    });
+  }
+
+  // Data model tabs
+  document.querySelectorAll('.dm-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      const targetId = tab.dataset.dmtab;
+      document.querySelectorAll('.dm-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.dm-tab-content').forEach(c => c.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById(targetId).classList.add('active');
+    });
+  });
+
+  // ERD table click → populate detail pane
+  const tableDetails = {
+    t1: {
+      title: 'medical_insights — source table',
+      body: `<p>The entry point of the pipeline. One row per MSL-HCP interaction, ingested from Veeva CRM on a batch cadence. Upstream filtering ensures only medical_insight records enter — ad-board content and other source types are excluded before reaching this table.</p>
+             <p>A stream on this table triggers the chunker task for new rows. <code>source_type</code> is stamped at ingest as a record that upstream filtering has already been applied.</p>`,
+      relations: ['→ chunks (insight_id)', '→ audit_log (insight_id)']
+    },
+    t2: {
+      title: 'chunks — sentence-level split + AI classification',
+      body: `<p>The central operational table. One row per chunk; typically 3–5 chunks per insight. Holds both the sentence text (immutable once written) and the AI Reviewer's current classification (label, category codes, rationale, confidence) plus the version stamps that produced it.</p>
+             <p><strong>Write pattern.</strong> INSERT-then-UPDATE: step 2 (chunking) inserts the row with sentence + position; step 3 (AI classification) updates the same row with the AI's label and version stamps. If the chunk is ever re-classified, the previous AI judgment is captured in <code>audit_log</code> via a CLASSIFIED event before the UPDATE — that's where re-classification history lives.</p>
+             <p><strong>Label is binary.</strong> Chunk labels are <code>APPROVE</code> or <code>REJECT</code> only. There is no <code>TBD</code> state at chunk or insight level — confidence is the only uncertainty signal, and it is mandatory (per <code>OQ-A1</code> resolution). Ambiguous chunks default to REJECT with low confidence; low-confidence chunks surface for chunk-level review with the "Needs your judgment" framing.</p>
+             <p><strong>Versioning.</strong> Every classification stamps <code>taxonomy_version</code>, <code>model_version</code>, and <code>golden_set_version</code>. Taxonomy updates flag affected historical rows for review; model and golden-set version updates don't re-classify history but remain visible in audit.</p>
+             <p>The insight-level verdict (APPROVE / PARTIAL-APPROVAL / REJECT) is <strong>not stored here</strong> — it is derived at query time by the aggregation SQL view. The human-acknowledged version of that verdict is persisted separately in <code>insight_reviews</code>.</p>`,
+      relations: ['← medical_insights (insight_id)', '→ feedback (chunk_id)', '→ audit_log (chunk_id)']
+    },
+    t3: {
+      title: 'feedback — chunk-level reviewer actions, append-only',
+      body: `<p>Every reviewer action at <em>chunk level</em> writes a new row — never an update. The current state of a chunk's review is always <em>the latest feedback row for that chunk_id</em>. Full history is preserved for audit and learning-loop purposes.</p>
+             <p>Three action types: <code>CONFIRM</code> (AI was right), <code>OVERRIDE_LABEL</code> (change REJECT↔APPROVE), <code>EDIT_CATEGORIES</code> (fix category codes). <code>insight_rationale</code> is the reviewer's optional whole-insight audit note. There is no <code>MARK_TBD</code> action — TBD doesn't exist at chunk level.</p>
+             <p>This table is the operational source for the golden dataset used in few-shot retrieval and model evaluation. How the golden set itself is materialized (live view vs curated table) is open — see Appendix C.</p>`,
+      relations: ['← chunks (chunk_id)', '→ audit_log']
+    },
+    t5: {
+      title: 'insight_reviews — insight-level human acknowledgment, append-only',
+      body: `<p>Persisted record of what the reviewer acknowledged at the insight level. One row per explicit reviewer CONFIRM — either Path A (reviewer agrees with the AI's derived verdict, single click) or Path B (reviewer disagrees, drops to chunk-level corrections, then confirms the corrected insight). Never written on intermediate state changes.</p>
+             <p><strong>Why persist what's deterministically derivable.</strong> The verdict, categories violated, and rationale could be re-derived at query time from <code>chunks</code> + latest <code>feedback</code>. We persist them anyway to <em>freeze what was acknowledged at the moment of approval</em>. Re-classifications, taxonomy updates, or golden-set evolution after the fact do not retroactively shift the historical record. Auditing "what state of which chunks did the reviewer acknowledge on date X" is reconstructable by joining to the contemporaneous CLASSIFIED events in <code>audit_log</code>.</p>
+             <p><strong>Rationale format.</strong> Template-based, organized by violation type (MVP decision per <code>OQ-F2</code>). LLM synthesis with schema enforcement remains a Phase 2 option.</p>
+             <p>Behavioral spec — including action types, persistence timing in Path B, and verdict edge cases — lives in <code>insight_level_review_approach.md</code>.</p>`,
+      relations: ['← medical_insights (insight_id)', '→ audit_log (insight_id)']
+    },
+    t4: {
+      title: 'audit_log — every pipeline event, regulator-grade',
+      body: `<p>An append-only event log covering every state transition: ingestion, chunking, classification, chunk-level reviewer feedback, insight-level review acknowledgment, and export to C360. Designed to satisfy regulatory audit requirements (typically 7+ year retention).</p>
+             <p>Event types: <code>INGESTED</code>, <code>CHUNKED</code>, <code>CLASSIFIED</code>, <code>FEEDBACK</code> (chunk-level reviewer action), <code>INSIGHT_REVIEW</code> (insight-level reviewer CONFIRM), <code>EXPORTED</code>.</p>
+             <p><code>payload</code> is a VARIANT column (Snowflake semi-structured) holding event-specific JSON — the full classification object for CLASSIFIED events (including any prior judgment overwritten by re-classification), the diff for FEEDBACK events, the verdict + categories + rationale for INSIGHT_REVIEW events, tool-call traces, etc. <code>taxonomy_version</code>, <code>model_version</code>, and <code>golden_set_version</code> are stamped on every row for full reproducibility.</p>
+             <p>At year-5+ scale, storage cost is the only practical concern — moving to Iceberg-on-S3 with Snowflake reads is the conventional answer; not an MVP concern.</p>`,
+      relations: ['← medical_insights (insight_id)', '← chunks (chunk_id)', '← insight_reviews (insight_id)']
+    }
+  };
+
+  document.querySelectorAll('.erd-table').forEach(table => {
+    const activate = () => {
+      const id = table.dataset.table;
+      const wasActive = table.classList.contains('active');
+      document.querySelectorAll('.erd-table').forEach(t => t.classList.remove('active'));
+      const detail = document.getElementById('erd-detail');
+      if (wasActive) {
+        detail.classList.remove('active');
+        return;
+      }
+      table.classList.add('active');
+      const info = tableDetails[id];
+      document.getElementById('erd-detail-title').textContent = info.title;
+      document.getElementById('erd-detail-body').innerHTML = info.body;
+      const relDiv = document.getElementById('erd-detail-relations');
+      relDiv.innerHTML = info.relations.map(r => {
+        const parts = r.split(' ');
+        const arrow = parts[0];
+        const rest = parts.slice(1).join(' ');
+        return `<span class="erd-rel-pill"><span>${arrow}</span> ${rest}</span>`;
+      }).join('');
+      detail.classList.add('active');
+      // Scroll the detail pane into view
+      setTimeout(() => detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    };
+    table.addEventListener('click', activate);
+    table.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
+    });
+  });
+</script>
+
+</body>
+</html>
